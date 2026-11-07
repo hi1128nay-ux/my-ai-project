@@ -276,7 +276,7 @@ footer{text-align:center;color:var(--muted);font-size:13px;padding:0 16px 28px}
       importedV01: 'v0.1から{n}件を取り込みました。', nothingToImport: '新しく取り込める商品はありません。',
       confirmRestore: 'バックアップ（{n}件・作成日時 {date}）を取り込みます。\n現在のデータ（{m}件）はすべて置き換えられます。続行しますか？\n\n必要な場合は、先に「JSONをダウンロード」で現在のデータを保存してください。',
       restoreDone: '{n}件を復元しました。', restoreCancelled: '復元を中止しました。現在のデータは変更されていません。',
-      restoreInvalid: '復元できません：{reason}', exportDone: 'バックアップをダウンロードしました。',
+      restoreInvalid: '復元できません：{reason}', exportDone: 'ダウンロードを開始しました。ファイルアプリ（ダウンロード）などに保存されたか確認してください。',
       rTooLarge: 'ファイルが大きすぎます（2MBまで）。', rParse: 'JSONとして読み込めません。', rFormat: 'このアプリのバックアップ形式ではありません。',
       rTooMany: '商品数が上限（{max}件）を超えています。', rProduct: '{i}番目の商品データが正しくありません。', rRead: 'ファイルを読み込めませんでした。',
       unknownDate: '不明',
@@ -321,7 +321,7 @@ footer{text-align:center;color:var(--muted);font-size:13px;padding:0 16px 28px}
       importedV01: 'Imported {n} products from v0.1.', nothingToImport: 'There are no new products to import.',
       confirmRestore: 'Import the backup ({n} products, created {date})?\nAll current data ({m} products) will be replaced.\n\nIf needed, download your current data first with "Download JSON".',
       restoreDone: 'Restored {n} products.', restoreCancelled: 'Restore cancelled. Your current data was not changed.',
-      restoreInvalid: 'Cannot restore: {reason}', exportDone: 'Backup downloaded.',
+      restoreInvalid: 'Cannot restore: {reason}', exportDone: 'Download started. Check that the file was saved (for example, in Files > Downloads).',
       rTooLarge: 'The file is too large (2 MB max).', rParse: 'The file is not valid JSON.', rFormat: 'This is not a backup from this app.',
       rTooMany: 'The number of products exceeds the limit ({max}).', rProduct: 'Product #{i} contains invalid data.', rRead: 'The file could not be read.',
       unknownDate: 'unknown',
@@ -766,19 +766,33 @@ footer{text-align:center;color:var(--muted);font-size:13px;padding:0 16px 28px}
     const a = document.createElement('a');
     a.href = url; a.download = 'launch-studio-v02-backup-' + new Date().toISOString().slice(0, 10) + '.json';
     document.body.append(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    // iOS/iPadOS Safari asks the user before downloading and reads the blob only after they tap
+    // "Download"; revoking too early makes the save fail. Keep the URL alive for a minute.
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
     toast(t('exportDone'));
   });
 
   $('restoreBtn').addEventListener('click', () => $('restoreFile').click());
+  // Blob.text() is missing on older Safari (before 14); fall back to FileReader.
+  function readFileText(file) {
+    if (typeof file.text === 'function') return file.text();
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => reject(reader.error);
+      reader.readAsText(file);
+    });
+  }
   $('restoreFile').addEventListener('change', async e => {
     const input = e.target, file = input.files && input.files[0];
-    input.value = '';
     if (!file) return;
+    try { await restoreFromFile(file); } finally { input.value = ''; }   // allow picking the same file again
+  });
+  async function restoreFromFile(file) {
     const fail = (key, vars) => alert(t('restoreInvalid', { reason: t(key, vars) }));
     if (file.size > MAX_FILE_BYTES) return fail('rTooLarge');
     let text;
-    try { text = await file.text(); } catch { return fail('rRead'); }
+    try { text = await readFileText(file); } catch { return fail('rRead'); }
     let obj;
     try { obj = JSON.parse(text); } catch { return fail('rParse'); }
     let result;
@@ -791,7 +805,7 @@ footer{text-align:center;color:var(--muted);font-size:13px;padding:0 16px 28px}
     if (result.lang) lang = result.lang;
     save(); renderAll();
     toast(t('restoreDone', { n: result.products.length }));
-  });
+  }
 
   $('importV01Btn').addEventListener('click', () => {
     const existing = new Set(state.products.map(p => p.sourceId).filter(Boolean));
